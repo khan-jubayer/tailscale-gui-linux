@@ -26,6 +26,7 @@ jobs:
         run: |
           python3 -c "import sys; sys.path.insert(0, 'src'); \
             import tailscale_gui.tsclient, tailscale_gui.menus, tailscale_gui.tray, \
+            tailscale_gui.localapi, \
             tailscale_gui.proc, tailscale_gui.settings, tailscale_gui.demo"
       - name: Test install into a staging dir
         run: |

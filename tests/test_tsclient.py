@@ -145,6 +145,34 @@ class ParseTests(unittest.TestCase):
             self.assertEqual(snapshot(dict(STATUS, BackendState=backend)).state, state)
         self.assertEqual(snapshot(prefs=dict(PREFS, LoggedOut=True)).state, ts.NEEDS_LOGIN)
 
+    def test_accepts_decoded_json(self):
+        snap = ts.parse(STATUS, PREFS, PROFILES, "alice")
+        self.assertEqual(snap.state, ts.RUNNING)
+        self.assertEqual(len(snap.profiles), 2)
+        self.assertEqual(ts.parse(None, error="dial unix: no such file").state, ts.NO_SERVICE)
+
+    def test_profiles_from_api(self):
+        api = [
+            {"ID": "e795", "Name": "me@example.com",
+             "NetworkProfile": {"DomainName": "example.com", "DisplayName": "example.com"},
+             "UserProfile": {"LoginName": "me@example.com"}},
+            {"ID": "a001", "Name": "",
+             "NetworkProfile": {"DomainName": "work.example"},
+             "UserProfile": {"LoginName": "me@work.example"}},
+            {"ID": "", "Name": "half-made"},
+        ]
+        converted = ts.profiles_from_api(api, {"ID": "a001"})
+        self.assertEqual(converted, [
+            {"id": "e795", "nickname": "me@example.com", "tailnet": "example.com",
+             "account": "me@example.com", "selected": False},
+            {"id": "a001", "nickname": "", "tailnet": "work.example",
+             "account": "me@work.example", "selected": True},
+        ])
+        profiles = ts.parse_profiles(converted)
+        self.assertEqual([p.label for p in profiles], ["me@example.com", "me@work.example"])
+        self.assertTrue(profiles[1].selected)
+        self.assertEqual(ts.profiles_from_api(None, None), [])
+
     def test_admin_console_only_for_tailscale_control(self):
         self.assertTrue(snapshot().uses_tailscale_control)
         headscale = dict(PREFS, ControlURL="https://hs.example.org")

@@ -149,16 +149,20 @@ Your settings in `~/.config/tailscale-gui` are left in place.
 
 ## How it works
 
-- Everything goes through the official `tailscale` command (`status --json`,
-  `debug prefs`, `switch --list --json`, `set`, `up`, `down`, `login`, `logout`,
-  `file cp`, `file get`). The app runs as your user and never needs root;
-  `tailscaled` decides what you are allowed to change.
+- **Reading state** uses tailscaled's local API, the unix socket the `tailscale` command
+  itself talks to (`/run/tailscale/tailscaled.sock`). The app subscribes to tailscaled's
+  event stream, so the tray and window update the moment something changes, without
+  polling. A slow safety-net refresh runs every 15 s with the window open and every 60 s
+  in the tray. If the event stream isn't available it falls back to refreshing every 3–6 s.
+- **Changing things** (connect, exit node, preferences, accounts, sending files) goes
+  through the official `tailscale` command, which validates the change.
+- **Receiving files**: when tailscaled reports files waiting, the app runs
+  `tailscale file get --conflict=rename ~/Downloads` once to move them.
+- The app runs as your user and never needs root; `tailscaled` decides what you may change.
 - The tray icon speaks the StatusNotifierItem and `com.canonical.dbusmenu` D-Bus
   protocols directly with Gio (GTK 4 has no tray API), so there are no extra dependencies.
-- Status is refreshed every 3 seconds while the window is open and every 6 seconds while
-  only the tray icon is showing.
-- Receiving files runs `tailscale file get --wait --loop --conflict=rename ~/Downloads`
-  in the background while "Receive files into Downloads" is on.
+- Idle in the tray it uses about 45 MB of memory (most of it the GTK libraries) and
+  practically no CPU.
 
 ## Troubleshooting
 
@@ -188,7 +192,8 @@ make check      # syntax check, unit tests, desktop/AppStream validation
 
 | Path | What it is |
 |---|---|
-| `src/tailscale_gui/tsclient.py` | parses the `tailscale` CLI's JSON (pure Python, unit-tested) |
+| `src/tailscale_gui/localapi.py` | tailscaled local API client and event-stream watcher (standard library only, unit-tested against a fake socket) |
+| `src/tailscale_gui/tsclient.py` | turns tailscaled's JSON into Python objects (pure Python, unit-tested) |
 | `src/tailscale_gui/menus.py` | builds the tray menu from a status snapshot (pure Python, unit-tested) |
 | `src/tailscale_gui/tray.py` | StatusNotifierItem + dbusmenu over D-Bus |
 | `src/tailscale_gui/window.py` | the libadwaita window |

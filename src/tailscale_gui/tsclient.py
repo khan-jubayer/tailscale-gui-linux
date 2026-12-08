@@ -1,4 +1,4 @@
-"""Turn the tailscale CLI's JSON output into small Python objects.
+"""Turn tailscaled's JSON (local API or CLI output) into small Python objects.
 
 Nothing in this module touches GTK or runs processes, so it can be unit-tested
 on any machine. `parse()` is the entry point.
@@ -300,11 +300,34 @@ def set_args(entry, switch_on):
 
 
 def _loads(text, default):
-    try:
-        value = json.loads(text) if text else default
-    except ValueError:
-        return default
+    """Decode JSON text; already-decoded values (from the local API) pass through."""
+    if isinstance(text, (dict, list)):
+        value = text
+    else:
+        try:
+            value = json.loads(text) if text else default
+        except ValueError:
+            return default
     return value if isinstance(value, type(default)) else default
+
+
+def profiles_from_api(profiles, current):
+    """Convert local API LoginProfiles to the `tailscale switch --list --json` shape."""
+    current_id = (current or {}).get("ID")
+    result = []
+    for prof in profiles or []:
+        if not isinstance(prof, dict) or not prof.get("ID"):
+            continue
+        network = prof.get("NetworkProfile") or {}
+        user = prof.get("UserProfile") or {}
+        result.append({
+            "id": prof["ID"],
+            "nickname": prof.get("Name") or "",
+            "tailnet": network.get("DisplayName") or network.get("DomainName") or "",
+            "account": user.get("LoginName") or "",
+            "selected": prof["ID"] == current_id,
+        })
+    return result
 
 
 def parse_profiles(text):
@@ -322,7 +345,10 @@ def parse_profiles(text):
 
 
 def parse(status_text, prefs_text="", profiles_text="", username="", error=""):
-    """Build a Snapshot from `status --json`, `debug prefs` and `switch --list --json`."""
+    """Build a Snapshot from the status, prefs and profile list.
+
+    Each argument may be JSON text or the already-decoded value.
+    """
     status = _loads(status_text, {})
     if not status or "BackendState" not in status:
         return Snapshot(state=NO_SERVICE, username=username,

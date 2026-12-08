@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 
 import gi
@@ -17,12 +18,15 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from . import APP_ID, APP_NAME, VERSION, WEBSITE  # noqa: E402
 from . import menus, proc  # noqa: E402
 from . import tsclient as ts  # noqa: E402
+from .localapi import BusWatcher, LocalAPI, LocalAPIError  # noqa: E402
 from .settings import Settings, downloads_dir  # noqa: E402
 from .tray import Tray, pixmaps_from_file  # noqa: E402
 from .window import MainWindow  # noqa: E402
 
-POLL_VISIBLE = 3      # seconds between status refreshes while the window is shown
-POLL_HIDDEN = 6       # ... while only the tray icon is shown
+# Seconds between status refreshes. tailscaled pushes changes over the IPN bus, so
+# these are only a safety net (and keep "last seen" fresh). Without the bus, poll fast.
+POLL_VISIBLE, POLL_HIDDEN = 15, 60
+POLL_VISIBLE_NO_BUS, POLL_HIDDEN_NO_BUS = 3, 6
 LOGIN_TIMEOUT = 600   # give up on an unfinished browser login after 10 minutes
 SUGGEST_RE = re.compile(r"Suggested exit node:\s*(\S+)")
 
@@ -63,10 +67,12 @@ class TailscaleApp(Adw.Application):
         self._pixmaps = {}
         self._login_proc = None
         self._login_url = ""
-        self._receiver = None
-        self._receiver_stopping = False
-        self._receiver_retry = False
-        self._receiver_blocked = False
+        self._receiving = False          # a one-shot `tailscale file get` is running
+        self._receiver_blocked = False   # tailscaled refused us the Taildrop inbox
+        self._refresh_queued = False
+        self.api = LocalAPI()
+        self.bus = None
+        self.bus_connected = False
         self.demo = bool(os.environ.get("TAILSCALE_GUI_DEMO"))
 
     def _demo_block(self):
@@ -92,6 +98,12 @@ class TailscaleApp(Adw.Application):
         self.tray = Tray(APP_ID, "Tailscale", self.toggle_window, self.dispatch,
                          self._on_tray_available, icon_theme_path=self._icons)
         self.tray.start()
+        if not self.demo:
+            self.bus = BusWatcher(
+                self.api,
+                on_notify=lambda summary: GLib.idle_add(self._on_notify, summary),
+                on_connected=lambda up: GLib.idle_add(self._on_bus_connected, up))
+            self.bus.start()
         self.refresh()
         GLib.timeout_add_seconds(1, self._tick)
 
@@ -113,7 +125,8 @@ class TailscaleApp(Adw.Application):
         return 0
 
     def do_shutdown(self):
-        self._stop_receiver()
+        if self.bus:
+            self.bus.stop()
         if self._login_proc:
             self._login_proc.force_exit()
         if self.tray:
@@ -264,11 +277,36 @@ class TailscaleApp(Adw.Application):
     def _tick(self):
         self._ticks += 1
         visible = self.window is not None and self.window.get_visible()
-        if self._ticks >= (POLL_VISIBLE if visible else POLL_HIDDEN):
+        if self.bus_connected:
+            interval = POLL_VISIBLE if visible else POLL_HIDDEN
+        else:
+            interval = POLL_VISIBLE_NO_BUS if visible else POLL_HIDDEN_NO_BUS
+        if self._ticks >= interval:
             self.refresh()
         return GLib.SOURCE_CONTINUE
 
+    def _on_bus_connected(self, connected):
+        self.bus_connected = connected
+        self.refresh()
+        return GLib.SOURCE_REMOVE
+
+    def _on_notify(self, summary):
+        """tailscaled reported a change: refresh soon (coalescing bursts)."""
+        if summary["error"] and self.window and self.window.get_visible():
+            self.toast(summary["error"])
+        if not self._refresh_queued:
+            self._refresh_queued = True
+
+            def run():
+                self._refresh_queued = False
+                self.refresh()
+                return GLib.SOURCE_REMOVE
+
+            GLib.timeout_add(250, run)
+        return GLib.SOURCE_REMOVE
+
     def refresh(self):
+        """Read status, prefs and profiles from tailscaled on a worker thread."""
         if self._polling:
             self._poll_again = True
             return
@@ -279,33 +317,56 @@ class TailscaleApp(Adw.Application):
             self._apply(ts.parse(demo.status_json(), demo.prefs_json(user),
                                  demo.profiles_json(), user))
             return
-        exe = proc.tailscale_path()
-        if not exe:
+        if not proc.tailscale_path() and not self.api.available():
             self._apply(ts.Snapshot(state=ts.NOT_INSTALLED))
             return
         self._polling = True
+        check_files = self._want_receive()
+        threading.Thread(target=self._read_state, args=(user, check_files),
+                         name="refresh", daemon=True).start()
 
-        def got_status(_ok, out, err):
-            if not out.strip().startswith("{"):
-                self._finish(ts.parse("", error=err or out, username=user))
-                return
+    def _read_state(self, user, check_files):
+        """Worker thread: never touch GTK here, only hand results back."""
+        files = None
+        try:
+            status = self.api.status()
+        except FileNotFoundError:
+            snap = ts.parse(None, username=user, error="The tailscaled service is stopped.")
+        except ConnectionRefusedError:
+            snap = ts.parse(None, username=user, error="The tailscaled service isn't responding.")
+        except (OSError, LocalAPIError) as e:
+            snap = ts.parse(None, username=user, error=str(e))
+        else:
+            try:
+                prefs = self.api.prefs()
+            except (OSError, LocalAPIError):
+                prefs = {}
+            try:
+                profiles = ts.profiles_from_api(*self.api.profiles())
+            except (OSError, LocalAPIError):
+                profiles = []
+            snap = ts.parse(status, prefs, profiles, user)
+            if check_files and snap.running:
+                try:
+                    files = self.api.waiting_files()
+                except LocalAPIError as e:
+                    files = e        # most likely 403: not allowed to read the inbox
+                except OSError:
+                    files = None
+        GLib.idle_add(self._finish, snap, files)
 
-            def got_prefs(ok2, out2, _err2):
-                def got_profiles(ok3, out3, _err3):
-                    self._finish(ts.parse(out, out2 if ok2 else "", out3 if ok3 else "", user))
-
-                proc.run([exe, "switch", "--list", "--json"], got_profiles)
-
-            proc.run([exe, "debug", "prefs"], got_prefs)
-
-        proc.run([exe, "status", "--json"], got_status)
-
-    def _finish(self, snap):
+    def _finish(self, snap, files=None):
         self._polling = False
         self._apply(snap)
+        if isinstance(files, LocalAPIError):
+            if ts.is_denied(str(files)) or files.status == 403:
+                self._receiver_blocked = True
+        elif files:
+            self._receive_files()
         if self._poll_again:
             self._poll_again = False
             self.refresh()
+        return GLib.SOURCE_REMOVE
 
     def _apply(self, snap):
         old = self.snapshot
@@ -320,7 +381,6 @@ class TailscaleApp(Adw.Application):
         if not first:
             self._notify_changes(old, snap)
         self._check_expiry(snap)
-        self._manage_receiver()
 
     def _notify_changes(self, old, new):
         quiet = time.monotonic() < self._quiet_until
@@ -407,7 +467,7 @@ class TailscaleApp(Adw.Application):
             self.toast(f"Couldn't save setting: {e.strerror}")
         if key == "receive_files":
             self._receiver_blocked = False
-            self._manage_receiver()
+            self.refresh()
         if self.window:
             self.window.update_settings(self.settings)
         self._update_tray()
@@ -586,23 +646,22 @@ class TailscaleApp(Adw.Application):
 
         proc.tailscale(["file", "cp", *files, f"{target.ipv4}:"], done)
 
-    def _manage_receiver(self):
-        want = (not self.demo and self.settings["receive_files"] and self.snapshot.running
+    def _want_receive(self):
+        return (not self.demo and self.settings["receive_files"] and self.snapshot.running
                 and not self.snapshot.needs_operator and not self._receiver_blocked)
-        if want and not self._receiver and not self._receiver_retry:
-            self._start_receiver()
-        elif not want and self._receiver:
-            self._stop_receiver()
 
-    def _start_receiver(self):
+    def _receive_files(self):
+        """Move waiting Taildrop files into Downloads with a one-shot `tailscale file get`."""
         exe = proc.tailscale_path()
-        if not exe:
+        if self._receiving or not exe or not self._want_receive():
             return
         folder = downloads_dir()
         try:
             os.makedirs(folder, exist_ok=True)
-        except OSError:
+        except OSError as e:
+            self.toast(f"Couldn't create {folder}: {e.strerror}")
             return
+        self._receiving = True
         errors = []
 
         def on_line(line):
@@ -616,30 +675,12 @@ class TailscaleApp(Adw.Application):
                         ("Open folder", "app.open-uri", Gio.File.new_for_path(folder).get_uri()))
 
         def on_exit(_ok):
-            self._receiver = None
-            if self._receiver_stopping:
-                self._receiver_stopping = False
-                return
+            self._receiving = False
             if ts.is_denied("\n".join(errors)):
                 self._receiver_blocked = True
-                return
-            self._receiver_retry = True     # tailscaled restarted, etc.: try again shortly
 
-            def retry():
-                self._receiver_retry = False
-                self._manage_receiver()
-                return GLib.SOURCE_REMOVE
-
-            GLib.timeout_add_seconds(15, retry)
-
-        self._receiver = proc.stream(
-            [exe, "file", "get", "--wait", "--loop", "--verbose", "--conflict=rename", folder],
-            on_line, on_exit)
-
-    def _stop_receiver(self):
-        if self._receiver:
-            self._receiver_stopping = True
-            self._receiver.send_signal(15)
+        proc.stream([exe, "file", "get", "--verbose", "--conflict=rename", folder],
+                    on_line, on_exit)
 
     # ---------- small helpers ----------
 
