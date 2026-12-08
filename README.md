@@ -101,14 +101,39 @@ Without a tray the app still works as a normal window; closing it quits the app.
 
 ## Install
 
+Install the [dependencies](#requirements) first, then pick one of these:
+
+**Option 1: download a release** (no git needed). Check the
+[Releases page](https://github.com/khan-jubayer/tailscale-gui-linux/releases/latest) for the
+newest version number.
+
+```bash
+VERSION=1.0.0
+curl -LO https://github.com/khan-jubayer/tailscale-gui-linux/releases/download/v$VERSION/tailscale-gui-linux-$VERSION.tar.gz
+tar xzf tailscale-gui-linux-$VERSION.tar.gz
+cd tailscale-gui-linux-$VERSION
+./install.sh
+```
+
+Each release also has a `.sha256` file to check the download with `sha256sum -c`.
+
+**Option 2: clone with git** (easiest to update later):
+
 ```bash
 git clone https://github.com/khan-jubayer/tailscale-gui-linux.git
 cd tailscale-gui-linux
 ./install.sh
 ```
 
-This installs for your user into `~/.local` (no root needed). Open **Tailscale GUI** from your
-app menu. Use `./install.sh --system` to install for all users into `/usr/local` instead.
+Either way this installs for your user into `~/.local` (no root needed). Open
+**Tailscale GUI** from your app menu. Use `./install.sh --system` to install for all users into
+`/usr/local` instead.
+
+### Updating
+
+- **Release download:** download the new version as above and run its `./install.sh`. It
+  replaces the old files and keeps your settings.
+- **Git clone:** in the cloned folder, run `git pull && ./install.sh`.
 
 ### First run: one password prompt
 
