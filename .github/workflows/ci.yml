@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils appstream shellcheck
+      - name: Lint
+        run: |
+          make lint
+          shellcheck install.sh
+      - name: Unit tests
+        run: make test
+      - name: Validate desktop and AppStream files
+        run: make validate
+      - name: Import every module
+        run: |
+          python3 -c "import sys; sys.path.insert(0, 'src'); \
+            import tailscale_gui.tsclient, tailscale_gui.menus, tailscale_gui.tray, \
+            tailscale_gui.proc, tailscale_gui.settings, tailscale_gui.demo"
+      - name: Test install into a staging dir
+        run: |
+          ./install.sh --skip-checks --prefix /usr --destdir "$PWD/stage"
+          test -x stage/usr/bin/tailscale-gui
+          test -f stage/usr/share/tailscale-gui/tailscale_gui/app.py
+          test -f stage/usr/share/applications/io.github.khan_jubayer.TailscaleGui.desktop

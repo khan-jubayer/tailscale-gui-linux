@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.khan_jubayer.TailscaleGui</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Tailscale GUI</name>
+  <summary>System tray and window for Tailscale on Linux</summary>
+  <developer id="io.github.khan_jubayer">
+    <name>Khan Jubayer</name>
+  </developer>
+  <description>
+    <p>
+      A graphical front-end for the Tailscale VPN, modelled on the Windows client:
+      a system tray menu plus a window for everything else.
+    </p>
+    <ul>
+      <li>Connect and disconnect, log in, log out and switch accounts</li>
+      <li>See your devices and copy their IP addresses or MagicDNS names</li>
+      <li>Pick an exit node, or offer this computer as one</li>
+      <li>Send files with Taildrop and receive them into Downloads</li>
+      <li>Toggle Tailscale DNS, subnet routes, incoming connections and Tailscale SSH</li>
+    </ul>
+    <p>
+      This is an unofficial project and is not affiliated with Tailscale Inc.
+      Tailscale is a trademark of Tailscale Inc.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.khan_jubayer.TailscaleGui.desktop</launchable>
+  <url type="homepage">https://github.com/khan-jubayer/tailscale-gui-linux</url>
+  <url type="bugtracker">https://github.com/khan-jubayer/tailscale-gui-linux/issues</url>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="1.0.0" date="2026-12-09">
+      <description>
+        <p>First release: system tray menu, accounts, exit nodes, Taildrop and launch at login.</p>
+      </description>
+    </release>
+  </releases>
+</component>

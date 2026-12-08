@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Tailscale GUI
+GenericName=VPN Client
+Comment=Connect to your tailnet from the desktop and system tray
+Exec=@BINDIR@/tailscale-gui
+Icon=io.github.khan_jubayer.TailscaleGui
+Terminal=false
+Categories=Network;GTK;
+Keywords=tailscale;vpn;tailnet;wireguard;taildrop;exit node;
+StartupNotify=true
+SingleMainWindow=true
+X-GNOME-UsesNotifications=true
