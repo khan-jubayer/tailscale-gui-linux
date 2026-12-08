@@ -40,7 +40,13 @@ SUDO=""
 if [ "$SYSTEM" = 1 ] && [ "$(id -u)" != 0 ] && [ -z "$DESTDIR" ]; then
     SUDO=sudo
 fi
-run() { $SUDO "$@"; }
+run() {
+    if [ -n "$SUDO" ]; then
+        sudo "$@"
+    else
+        "$@"
+    fi
+}
 
 SHARE="$DESTDIR$PREFIX/share"
 BIN="$DESTDIR$PREFIX/bin"
@@ -52,8 +58,10 @@ warn() { printf 'Warning: %s\n' "$*" >&2; }
 
 distro_hint() {
     ID="" ID_LIKE=""
-    # shellcheck disable=SC1091
-    [ -r /etc/os-release ] && . /etc/os-release
+    if [ -r /etc/os-release ]; then
+        # shellcheck disable=SC1091
+        . /etc/os-release
+    fi
     case " ${ID:-} ${ID_LIKE:-} " in
         *" fedora "*|*" rhel "*|*" centos "*)
             echo "sudo dnf install python3-gobject gtk4 libadwaita" ;;
@@ -103,17 +111,27 @@ PY
 }
 
 post_install() {
-    [ -n "$DESTDIR" ] && return 0
-    command -v update-desktop-database >/dev/null 2>&1 &&
+    if [ -n "$DESTDIR" ]; then
+        return 0
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
         run update-desktop-database -q "$SHARE/applications" 2>/dev/null || true
-    command -v gtk-update-icon-cache >/dev/null 2>&1 &&
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         run gtk-update-icon-cache -q -t -f "$SHARE/icons/hicolor" 2>/dev/null || true
+    fi
+}
+
+is_user_install() {
+    [ "$SYSTEM" = 0 ] && [ -z "$DESTDIR" ] && [ "$PREFIX" = "$HOME/.local" ]
 }
 
 remove_legacy() {
     # The original prototype installed a single file and a differently named launcher
     # into ~/.local. Only touch those when this is a real per-user ~/.local install.
-    [ "$SYSTEM" = 0 ] && [ -z "$DESTDIR" ] && [ "$PREFIX" = "$HOME/.local" ] || return 0
+    if ! is_user_install; then
+        return 0
+    fi
     rm -f "$HOME/.local/share/applications/$LEGACY_ID.desktop" \
           "$HOME/.local/share/tailscale-gui/tailscale_gui.py"
 }
@@ -152,7 +170,7 @@ do_uninstall() {
               "$SHARE/metainfo/$APP_ID.metainfo.xml" \
               "$ICONS/$APP_ID.svg" "$ICONS/$APP_ID-online.svg" \
               "$ICONS/$APP_ID-offline.svg" "$ICONS/$APP_ID-exit.svg"
-    if [ "$SYSTEM" = 0 ] && [ -z "$DESTDIR" ] && [ "$PREFIX" = "$HOME/.local" ]; then
+    if is_user_install; then
         rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop"
         remove_legacy
     fi
@@ -160,4 +178,8 @@ do_uninstall() {
     say "Done. Your settings in ~/.config/tailscale-gui were left in place."
 }
 
-if [ "$MODE" = install ]; then do_install; else do_uninstall; fi
+if [ "$MODE" = install ]; then
+    do_install
+else
+    do_uninstall
+fi

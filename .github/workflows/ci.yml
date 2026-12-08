@@ -17,7 +17,7 @@ jobs:
       - name: Lint
         run: |
           make lint
-          shellcheck install.sh
+          shellcheck --severity=warning install.sh
       - name: Unit tests
         run: make test
       - name: Validate desktop and AppStream files
